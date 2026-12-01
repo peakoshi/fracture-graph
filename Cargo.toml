@@ -1,0 +1,18 @@
+[package]
+name = "fracture-graph"
+version = "0.1.0"
+edition = "2024"
+description = "Deterministic support graphs, bonded fracture, and rollback for games"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["fracture", "destruction", "fixed-point", "rollback", "deterministic"]
+categories = ["game-development", "simulation", "wasm"]
+exclude = ["/.github"]
+
+[dependencies]
+blake3 = { version = "1.8", features = ["pure"] }
+thiserror = "2"
+
+[[test]]
+name = "portable"
+harness = false
