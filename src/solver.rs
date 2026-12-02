@@ -106,39 +106,59 @@ impl SupportGraph {
     }
 
     fn propagate(&self, mut current: Vec<i128>) -> (Vec<i128>, Vec<usize>) {
+        let mut active: Vec<_> = current
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &load)| (load != 0).then_some(index))
+            .collect();
+        if active.is_empty() {
+            return (current, Vec::new());
+        }
+
         let mut peaks = current.clone();
         let mut next = vec![0; current.len()];
-        let mut fails = vec![false; self.definition.edges.len()];
+        let mut next_active = Vec::new();
+        let mut failed = vec![false; self.definition.edges.len()];
+        let mut failures = Vec::new();
         for _ in 0..MAX_STRESS_HOPS {
-            if current.iter().all(|&load| load == 0) {
-                break;
-            }
-            next.fill(0);
-            for (index, edge) in self.definition.edges.iter().enumerate() {
-                let [a, b] = edge.ends;
-                if self.state.broken[index] || !self.state.supported[a] || !self.state.supported[b]
-                {
-                    continue;
-                }
-                let capacity = edge.bond.strength.wide() * edge.bond.area.wide();
-                fails[index] |= current[a].max(current[b]) * SCALE > capacity;
-                for (sender, receiver) in [(a, b), (b, a)] {
-                    let integrity = self.definition.pieces[sender].integrity.wide();
-                    let forwarded = current[sender] * integrity / (2 * SCALE);
-                    next[receiver] = next[receiver].max(forwarded);
+            for &sender in &active {
+                let load = core::mem::take(&mut current[sender]);
+                let scaled_load = load * SCALE;
+                let integrity = self.definition.pieces[sender].integrity.wide();
+                let forwarded = load * integrity / (2 * SCALE);
+                for &index in &self.definition.incident[sender] {
+                    let edge = &self.definition.edges[index];
+                    let [a, b] = edge.ends;
+                    let receiver = if a == sender { b } else { a };
+                    if self.state.broken[index] || !self.state.supported[receiver] {
+                        continue;
+                    }
+                    if !failed[index]
+                        && scaled_load > edge.bond.strength.wide() * edge.bond.area.wide()
+                    {
+                        failed[index] = true;
+                        failures.push(index);
+                    }
+                    if forwarded > next[receiver] {
+                        if next[receiver] == 0 {
+                            next_active.push(receiver);
+                        }
+                        next[receiver] = forwarded;
+                    }
                 }
             }
 
-            for (peak, &load) in peaks.iter_mut().zip(&next) {
-                *peak = (*peak).max(load);
+            if next_active.is_empty() {
+                break;
+            }
+            for &piece in &next_active {
+                peaks[piece] = peaks[piece].max(next[piece]);
             }
             std::mem::swap(&mut current, &mut next);
+            std::mem::swap(&mut active, &mut next_active);
+            next_active.clear();
         }
-        let failures = fails
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, failed)| failed.then_some(index))
-            .collect();
+        failures.sort_unstable();
         (peaks, failures)
     }
 
@@ -273,6 +293,101 @@ fn spin(offset: [i128; 3], velocity: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Bond, Piece};
+
+    #[test]
+    fn active_propagation_matches_dense_passes_for_small_graphs() {
+        for count in 2_u32..=18 {
+            let mut seed = count;
+            let mut next = |limit: u32| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) % limit
+            };
+            let pieces: Vec<_> = (0..count)
+                .map(|id| Piece {
+                    id: PieceId(id),
+                    mass: Fixed::ONE,
+                    center: Vec3::ZERO,
+                    anchored: true,
+                    integrity: Fixed::from_bits(i64::from(next(5)) << 30),
+                })
+                .collect();
+            let mut bonds = Vec::new();
+            for a in 0..count {
+                for b in a + 1..count {
+                    if b == a + 1 || next(3) == 0 {
+                        bonds.push(Bond {
+                            id: BondId(bonds.len() as u32),
+                            a: PieceId(a),
+                            b: PieceId(b),
+                            strength: Fixed::from_bits(i64::from(next(12)) << 30),
+                            area: Fixed::ONE,
+                        });
+                    }
+                }
+            }
+            let mut graph = SupportGraph::build(&pieces, &bonds).unwrap();
+            for loaded in 0..=count {
+                for broken in &mut graph.state.broken {
+                    *broken = next(5) == 0;
+                }
+                for supported in &mut graph.state.supported {
+                    *supported = next(5) != 0;
+                }
+                let loads: Vec<_> = graph
+                    .state
+                    .supported
+                    .iter()
+                    .enumerate()
+                    .map(|(i, supported)| {
+                        if *supported && (i as u32) < loaded {
+                            i128::from(next(25)) * SCALE / 4 + i128::from(next(3))
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                let expected = dense_passes(&graph, loads.clone());
+                assert_eq!(
+                    graph.propagate(loads),
+                    expected,
+                    "pieces {count}, loads {loaded}"
+                );
+            }
+        }
+    }
+
+    fn dense_passes(graph: &SupportGraph, mut current: Vec<i128>) -> (Vec<i128>, Vec<usize>) {
+        let mut peaks = current.clone();
+        let mut failed = vec![false; graph.definition.edges.len()];
+        for _ in 0..MAX_STRESS_HOPS {
+            let mut next = vec![0; current.len()];
+            for (index, edge) in graph.definition.edges.iter().enumerate() {
+                let [a, b] = edge.ends;
+                if graph.state.broken[index]
+                    || !graph.state.supported[a]
+                    || !graph.state.supported[b]
+                {
+                    continue;
+                }
+                failed[index] |= current[a].max(current[b]) * SCALE
+                    > edge.bond.strength.wide() * edge.bond.area.wide();
+                for (from, to) in [(a, b), (b, a)] {
+                    let integrity = graph.definition.pieces[from].integrity.wide();
+                    next[to] = next[to].max(current[from] * integrity / (2 * SCALE));
+                }
+            }
+            for (peak, &load) in peaks.iter_mut().zip(&next) {
+                *peak = (*peak).max(load);
+            }
+            current = next;
+        }
+        let failed = failed
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, failed)| failed.then_some(i));
+        (peaks, failed.collect())
+    }
 
     #[test]
     fn radial_boundary_uses_squared_distance_before_rounding() {
