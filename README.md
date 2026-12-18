@@ -1,6 +1,51 @@
 # fracture-graph
 
-Deterministic fracture for authored structures in games and simulations. Define pieces, anchor points, and bonds. Each impact reports newly broken bonds and detached islands with mass, center of mass, and initial velocity. Keep the snapshot before an impact to roll back and replay it.
+[![crates.io](https://img.shields.io/crates/v/fracture-graph.svg)](https://crates.io/crates/fracture-graph)
+[![docs.rs](https://img.shields.io/docsrs/fracture-graph)](https://docs.rs/fracture-graph)
+[![CI](https://github.com/peakoshi/fracture-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/peakoshi/fracture-graph/actions/workflows/ci.yml)
+
+Break authored 3D structures along fixed-point support bonds, rewind to a snapshot, and replay the exact same collapse across platforms.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/peakoshi/fracture-graph/main/docs/bridge-demo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/peakoshi/fracture-graph/main/docs/bridge-demo-light.png">
+  <img alt="Stone bridge collapse and deterministic replay in fracture-graph" src="https://raw.githubusercontent.com/peakoshi/fracture-graph/main/docs/bridge-demo-light.png" width="100%">
+</picture>
+
+Define pieces, anchor points, and bonds. Each impact reports newly broken bonds and detached islands with mass, center of mass, and initial velocity. The crate solves the support graph and detachment impulses in Q32.32 fixed-point arithmetic; the caller owns rendering and subsequent rigid-body motion.
+
+## Stone bridge demo
+
+```sh
+cargo run --example bridge_collapse
+```
+
+```text
+Three stone spans between four anchored piers
+'=' supported deck, 'v' falling deck. Anchor paths: 1-2 / 2-3 / 3-4
+Stage         Deck      Anchored Detached
+Before        == == ==         28        0
+  broken bonds: []
+  digest: 9b896fa612173b727e4db41e2f39adeb6a21a956eca8d2054f3d308ff92a2f9b
+Impact at pier 2 (downward impulse 12)
+After         vv vv ==         20        8
+  broken bonds: [101, 103, 201, 203]
+  island    pieces       mass     center x    velocity y
+  1         [10, 11]        4         1.50       -0.7869
+  2         [20, 21]        4         4.50       -0.7869
+  digest: f78ea42cf7fb5faa4dda2ec065f61ac05f6ade7530c6476d589f1f2a41f2e6bf
+Surviving anchor path: span 3 between piers 3 and 4
+  replay: f78ea42cf7fb5faa4dda2ec065f61ac05f6ade7530c6476d589f1f2a41f2e6bf
+```
+
+The impact at pier 2 breaks four bonds (`101`, `103`, `201`, `203`) and detaches four deck pieces totaling eight mass units across spans 1 and 2 while span 3 stays anchored between piers 3 and 4. Restoring the pre-impact snapshot and applying the same hit reproduces the exact event and BLAKE3 state digest.
+
+## Usage
+
+```toml
+[dependencies]
+fracture-graph = "0.1"
+```
 
 ```rust
 use fracture_graph::{Bond, BondId, Fixed, Impact, Piece, PieceId, SupportGraph, Vec3};
@@ -43,30 +88,6 @@ graph.restore(&checkpoint)?;
 assert_eq!(graph.apply_impact(hit)?, event);
 assert_eq!(graph.digest(), digest);
 # Ok::<(), fracture_graph::Error>(())
-```
-
-## Stone bridge demo
-
-```sh
-cargo run --example bridge_collapse
-```
-
-```text
-Three stone spans between four anchored piers
-'=' supported deck, 'v' falling deck. Anchor paths: 1-2 / 2-3 / 3-4
-Stage         Deck      Anchored Detached
-Before        == == ==         28        0
-  broken bonds: []
-  digest: 9b896fa612173b727e4db41e2f39adeb6a21a956eca8d2054f3d308ff92a2f9b
-Impact at pier 2 (downward impulse 12)
-After         vv vv ==         20        8
-  broken bonds: [101, 103, 201, 203]
-  island    pieces       mass     center x    velocity y
-  1         [10, 11]        4         1.50       -0.7869
-  2         [20, 21]        4         4.50       -0.7869
-  digest: f78ea42cf7fb5faa4dda2ec065f61ac05f6ade7530c6476d589f1f2a41f2e6bf
-Surviving anchor path: span 3 between piers 3 and 4
-  replay: f78ea42cf7fb5faa4dda2ec065f61ac05f6ade7530c6476d589f1f2a41f2e6bf
 ```
 
 ## Solver contract

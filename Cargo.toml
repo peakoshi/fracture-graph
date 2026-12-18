@@ -8,7 +8,7 @@ repository = "https://github.com/peakoshi/fracture-graph"
 readme = "README.md"
 keywords = ["fracture", "destruction", "fixed-point", "rollback", "deterministic"]
 categories = ["game-development", "simulation", "wasm"]
-exclude = ["/.github"]
+include = ["/src", "/examples", "/tests", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]
 blake3 = { version = "1.8", features = ["pure"] }
