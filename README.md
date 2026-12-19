@@ -16,9 +16,15 @@ Define pieces, anchor points, and bonds. Each impact reports newly broken bonds 
 
 ## Stone bridge demo
 
+With Git and Rust installed, run the demo from a fresh checkout.
+
 ```sh
-cargo run --example bridge_collapse
+git clone --depth 1 https://github.com/peakoshi/fracture-graph.git
+cd fracture-graph
+cargo run --locked --example bridge_collapse
 ```
+
+Look for `vv vv ==` after the impact. Two spans fall and the third stays anchored. The last two hashes should match after the replay.
 
 ```text
 Three stone spans between four anchored piers
